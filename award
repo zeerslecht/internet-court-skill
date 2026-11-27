@@ -1,0 +1,160 @@
+"""Zeerslecht - blockchain sederhana dengan Proof-of-Work."""
+import hashlib
+import json
+import time
+
+
+class Block:
+    def __init__(self, index, transactions, previous_hash, timestamp=None):
+        self.index = index
+        self.timestamp = timestamp or time.time()
+        self.transactions = transactions
+        self.previous_hash = previous_hash
+        self.nonce = 0
+        self.hash = self.compute_hash()
+
+    def compute_hash(self):
+        data = json.dumps(
+            {
+                "index": self.index,
+                "timestamp": self.timestamp,
+                "transactions": self.transactions,
+                "previous_hash": self.previous_hash,
+                "nonce": self.nonce,
+            },
+            sort_keys=True,
+        )
+        return hashlib.sha256(data.encode()).hexdigest()
+
+    def mine(self, difficulty):
+        target = "0" * difficulty
+        while not self.hash.startswith(target):
+            self.nonce += 1
+            self.hash = self.compute_hash()
+
+
+class Zeerslecht:
+    NAME = "Zeerslecht"
+    SYMBOL = "ZSL"
+    MINING_REWARD = 50
+    MAX_SUPPLY = 21_000_000
+    HALVING_INTERVAL = 210_000  # reward dibagi dua setiap 210.000 blok
+
+    def __init__(self, difficulty=4):
+        self.difficulty = difficulty
+        self.pending = []
+        self.chain = [self._genesis()]
+
+    def _genesis(self):
+        block = Block(0, [], "0")
+        block.mine(self.difficulty)
+        return block
+
+    @property
+    def last_block(self):
+        return self.chain[-1]
+
+    def add_transaction(self, sender, receiver, amount):
+        if amount <= 0:
+            raise ValueError("Jumlah harus lebih dari 0")
+        if sender != "SYSTEM" and self.balance(sender) < amount:
+            raise ValueError(f"Saldo {sender} tidak cukup")
+        self.pending.append({"from": sender, "to": receiver, "amount": amount})
+
+    def mine_pending(self, miner):
+        reward = min(self.current_reward(), self.MAX_SUPPLY - self.total_supply())
+        if reward > 0:
+            self.pending.append({"from": "SYSTEM", "to": miner, "amount": reward})
+        block = Block(len(self.chain), self.pending, self.last_block.hash)
+        block.mine(self.difficulty)
+        self.chain.append(block)
+        self.pending = []
+        return block
+
+    def current_reward(self, height=None):
+        height = len(self.chain) if height is None else height
+        halvings = (height - 1) // self.HALVING_INTERVAL
+        return self.MINING_REWARD >> halvings
+
+    def total_supply(self):
+        return sum(
+            tx["amount"]
+            for block in self.chain
+            for tx in block.transactions
+            if tx["from"] == "SYSTEM"
+        )
+
+    def balance(self, address):
+        total = 0
+        for block in self.chain:
+            for tx in block.transactions:
+                if tx["from"] == address:
+                    total -= tx["amount"]
+                if tx["to"] == address:
+                    total += tx["amount"]
+        return total
+
+    def is_valid(self):
+        target = "0" * self.difficulty
+        for i in range(1, len(self.chain)):
+            cur, prev = self.chain[i], self.chain[i - 1]
+            if cur.hash != cur.compute_hash():
+                return False
+            if cur.previous_hash != prev.hash:
+                return False
+            if not cur.hash.startswith(target):
+                return False
+        return True
+
+
+def menu():
+    zsl = Zeerslecht(difficulty=4)
+    print(f"=== {zsl.NAME} ({zsl.SYMBOL}) ===")
+    nama = input("Nama penambang (miner) Anda: ").strip() or "saya"
+
+    while True:
+        print()
+        print(f"Saldo {nama}: {zsl.balance(nama)} ZSL | Blok: {len(zsl.chain) - 1}")
+        print("1. Mining (tambang blok baru)")
+        print("2. Kirim koin")
+        print("3. Cek saldo")
+        print("4. Lihat blockchain")
+        print("5. Cek validitas chain")
+        print("0. Keluar")
+        pilih = input("Pilih: ").strip()
+
+        if pilih == "1":
+            print("Mining... tunggu sebentar")
+            mulai = time.time()
+            blok = zsl.mine_pending(nama)
+            detik = time.time() - mulai
+            reward = blok.transactions[-1]["amount"]
+            print(f"Blok #{blok.index} berhasil ditambang dalam {detik:.2f} detik")
+            print(f"Nonce : {blok.nonce}")
+            print(f"Hash  : {blok.hash}")
+            print(f"Reward: {reward} ZSL")
+        elif pilih == "2":
+            tujuan = input("Kirim ke siapa: ").strip()
+            try:
+                jumlah = float(input("Jumlah: "))
+                zsl.add_transaction(nama, tujuan, jumlah)
+                print("Transaksi masuk antrean. Lakukan mining agar tercatat.")
+            except ValueError as e:
+                print("Gagal:", e)
+        elif pilih == "3":
+            alamat = input("Nama (kosong = Anda): ").strip() or nama
+            print(f"Saldo {alamat}: {zsl.balance(alamat)} ZSL")
+        elif pilih == "4":
+            for b in zsl.chain:
+                print(f"#{b.index} | {b.hash[:20]}... | transaksi: {len(b.transactions)}")
+        elif pilih == "5":
+            print("Chain valid:", zsl.is_valid())
+        elif pilih == "0":
+            print("Sampai jumpa!")
+            break
+        else:
+            print("Pilihan tidak dikenal")
+
+
+if __name__ == "__main__":
+    menu()
